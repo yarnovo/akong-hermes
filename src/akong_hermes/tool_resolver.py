@@ -5,7 +5,7 @@ ResolvedTool 不直接执行 · 由 cast-agents 装 akong_tools.Tools 时按 sou
   - dynamic: 4 个 kind:
       'webhook'        → cast-agents 走 webhook caller (POST 给 webhook_url)
       'http_api'       → cast-agents 走 http caller (按 spec_json schema 拼请求)
-      'dynamic_python' → cast-agents 把 code_python 投给外部 sandbox 仓 (本仓不接 · 占位字段)
+      'dynamic_python' → resolver.execute_dynamic_code(tool) → SandboxClient 真跑 (老板 5-9 拍)
       'builtin'        → 等价 static · 兼容老路径
 """
 
@@ -18,6 +18,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from .hermes import ToolRef
+from .sandbox import SandboxClient
 
 
 ToolKind = Literal["builtin", "webhook", "http_api", "dynamic_python"]
@@ -56,9 +57,11 @@ class ToolResolver:
         api_base_url: str | None = None,
         timeout: float = 10.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        sandbox_client: SandboxClient | None = None,
     ):
         self.static_registry: dict[str, dict[str, Any]] = dict(static_registry) if static_registry else {}
         self.api_base_url = api_base_url.rstrip("/") if api_base_url else None
+        self.sandbox_client = sandbox_client  # 老板 5-9 拍 · cast-agents 注入 AgentRunBackend
         self._client: httpx.AsyncClient | None = None
         if api_base_url:
             client_kwargs: dict = {
@@ -133,3 +136,42 @@ class ToolResolver:
         for ref in refs:
             out.append(await self.resolve_one(ref))
         return out
+
+    async def execute_dynamic_code(
+        self,
+        tool: ResolvedTool,
+        *,
+        timeout: int = 30,
+        env: dict[str, str] | None = None,
+    ):
+        """sandbox 真跑 dynamic_python tool (老板 5-9 拍 · 只对 kind=dynamic_python).
+
+        Args:
+            tool: ResolvedTool (kind=dynamic_python · code_python 非空)
+            timeout: 超时秒
+            env: 环境变量 (函数 calling 解析后可作为 env 传入)
+
+        Returns:
+            sandbox client 返的 RunResult-shape
+
+        Raises:
+            RuntimeError: sandbox_client 没注入 / tool kind 不对 / code 空
+        """
+        if self.sandbox_client is None:
+            raise RuntimeError(
+                "execute_dynamic_code 需要 sandbox_client · cast-agents lifespan "
+                "应该装 SandboxClient (AgentRunBackend) 注入 ToolResolver"
+            )
+        if tool.kind != "dynamic_python":
+            raise RuntimeError(
+                f"execute_dynamic_code only for kind=dynamic_python · got {tool.kind}"
+            )
+        if not tool.code_python:
+            raise RuntimeError(
+                f"dynamic_python tool {tool.tool_id} has no code_python"
+            )
+        return await self.sandbox_client.run_python(
+            tool.code_python,
+            timeout=timeout,
+            env=env or {},
+        )

@@ -12,6 +12,11 @@ static skill 解析:
 dynamic skill 解析:
   - SkillRef.skill_id = 'sk_xxx'
   - 调 cast-api GET /api/skills/{id} 拿 sop_markdown + code_python
+
+sandbox 真跑 dynamic skill code (老板 5-9 拍):
+  - cast-agents lifespan 装 SandboxClient (AgentRunBackend) 注入 resolver
+  - resolver 拿到 ResolvedSkill (含 code_python) 后 · 在 LLM tool turn 时调
+    resolver.execute_dynamic_code(resolved_skill, env=...) 真跑 code · 返 stdout/exit_code
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from .hermes import SkillRef
+from .sandbox import SandboxClient
 
 
 class ResolvedSkill(BaseModel):
@@ -53,9 +59,11 @@ class SkillResolver:
         api_base_url: str | None = None,
         timeout: float = 10.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        sandbox_client: SandboxClient | None = None,
     ):
         self.static_registry: dict[str, str] = dict(static_registry) if static_registry else {}
         self.api_base_url = api_base_url.rstrip("/") if api_base_url else None
+        self.sandbox_client = sandbox_client  # 老板 5-9 拍 · cast-agents 注入 AgentRunBackend
         self._client: httpx.AsyncClient | None = None
         if api_base_url:
             client_kwargs: dict = {
@@ -127,3 +135,42 @@ class SkillResolver:
         for ref in refs:
             out.append(await self.resolve_one(ref))
         return out
+
+    async def execute_dynamic_code(
+        self,
+        skill: ResolvedSkill,
+        *,
+        timeout: int = 30,
+        env: dict[str, str] | None = None,
+    ):
+        """sandbox 真跑 dynamic skill 的 code_python (老板 5-9 拍).
+
+        Args:
+            skill: ResolvedSkill (kind=dynamic · code_python 非空)
+            timeout: 超时秒
+            env: 环境变量
+
+        Returns:
+            sandbox client 返的 RunResult-shape (stdout / stderr / exit_code 等)
+
+        Raises:
+            RuntimeError: sandbox_client 没注入 / skill 不是 dynamic / code_python 空
+        """
+        if self.sandbox_client is None:
+            raise RuntimeError(
+                "execute_dynamic_code 需要 sandbox_client · cast-agents lifespan "
+                "应该装 SandboxClient (AgentRunBackend) 注入 SkillResolver"
+            )
+        if skill.source != "dynamic":
+            raise RuntimeError(
+                f"execute_dynamic_code only for dynamic skill · got source={skill.source}"
+            )
+        if not skill.code_python:
+            raise RuntimeError(
+                f"dynamic skill {skill.skill_id} has no code_python · cast-api 没存"
+            )
+        return await self.sandbox_client.run_python(
+            skill.code_python,
+            timeout=timeout,
+            env=env or {},
+        )
