@@ -81,8 +81,30 @@
 
 lead 改后 grep 这 4 处确认下游已跟改。
 
+## SandboxClient (老板 5-9 拍 · 5-9 升级)
+
+`akong_hermes.SandboxClient` Protocol · 解耦 hermes 跟具体 sandbox 实现.
+
+```python
+class SandboxClient(Protocol):
+    async def run_python(code, timeout=30, env=None) -> SandboxRunResult-shape
+    async def run_shell(cmd, timeout=30, env=None) -> SandboxRunResult-shape
+    async def aclose() -> None
+```
+
+注入点:
+- `SkillResolver(..., sandbox_client=...)` · `resolver.execute_dynamic_code(skill, ...)` 调
+- `ToolResolver(..., sandbox_client=...)` · 同上 · 仅 kind=dynamic_python 走
+
+实际生产实现:
+- `akong_sandbox.AgentRunBackend` · 阿里云 AgentRun (prod 主用)
+- `akong_sandbox.LocalDockerBackend` · gVisor + Docker (dev / multi-cloud)
+
+cast-agents lifespan 装具体 backend · 注入 resolver. 本仓不直接 import akong-sandbox
+(解耦 · 跟 HermesLoader pattern 一致).
+
 ## 不做
 
-- 不接 sandbox 真跑 dynamic_python (老板 5-9 已派另一 subagent 调研 e2b/nsjail)
 - 不维护 platform tools registry (cast-platform-tools / meta-hermes/tools 仓自己做)
 - 不暴露 HTTP server (本仓只是库 + ORM model · cast-api 才装 router)
+- 不绑死 sandbox 实现 (akong-sandbox 是可选依赖 · 通过 SandboxClient Protocol 注入)

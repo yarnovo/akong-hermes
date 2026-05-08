@@ -29,6 +29,7 @@ from .static_loader import StaticHermesLoader
 from .dynamic_loader import DynamicHermesLoader
 from .skill_resolver import ResolvedSkill, SkillResolver
 from .tool_resolver import ResolvedTool, ToolResolver
+from .sandbox import SandboxClient, SandboxRunResult
 from .orm import (
     Base,
     HermesRow,
@@ -55,6 +56,9 @@ __all__ = [
     "SkillResolver",
     "ResolvedTool",
     "ToolResolver",
+    # sandbox (老板 5-9 拍 · cast-agents 注入 SandboxClient 用)
+    "SandboxClient",
+    "SandboxRunResult",
     # ORM
     "Base",
     "HermesRow",
